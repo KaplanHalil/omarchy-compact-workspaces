@@ -5,6 +5,8 @@ import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Widgets
 import qs.Commons
+// Qt 6.12 has a Color of its own, so the theme's is always named in full.
+import qs.Commons as Commons
 import qs.Ui
 import "IconRules.js" as IconRules
 import "IconLogic.js" as IconLogic
@@ -85,9 +87,9 @@ BarWidget {
   readonly property int pillRadius: root.numberSetting("pillRadius", 2, 0)
   readonly property int pillBorderWidth: root.numberSetting("borderWidth", 1, 0)
 
-  readonly property color fgColor: root.bar ? root.bar.barForeground : Color.foreground
-  readonly property color bgColor: root.bar ? root.bar.background : Color.background
-  readonly property color urgentColor: Color.urgent
+  readonly property color fgColor: root.bar ? root.bar.barForeground : Commons.Color.foreground
+  readonly property color bgColor: root.bar ? root.bar.background : Commons.Color.background
+  readonly property color urgentColor: Commons.Color.urgent
   readonly property real trailingGap: root.vertical ? 0 : Style.spaceReal(15)
 
   // --- which monitor is this bar on ----------------------------------------
@@ -197,6 +199,22 @@ BarWidget {
   // which only the monitors payload carries.
   readonly property var specialEvents: ["activespecial", "activespecialv2"]
 
+  // Quickshell drops a refresh asked for while one is still in flight, and a
+  // compaction pass asks for several in a row. Asking once more after things
+  // go quiet keeps a renumbered workspace from staying on the bar under its
+  // old number too.
+  Timer {
+    id: settledRefresh
+    interval: 150
+    repeat: false
+    onTriggered: {
+      Hyprland.refreshMonitors()
+      Hyprland.refreshWorkspaces()
+      Hyprland.refreshToplevels()
+      root.revision++
+    }
+  }
+
   Connections {
     target: Hyprland
     function onRawEvent(event) {
@@ -214,6 +232,7 @@ BarWidget {
       } else if (root.workspaceEvents.indexOf(name) !== -1) {
         Hyprland.refreshWorkspaces()
         if (root.monitorEvents.indexOf(name) !== -1) Hyprland.refreshMonitors()
+        settledRefresh.restart()
         if (name === "configreloaded" && root.rulesNeeded) root.refreshRules()
         root.revision++
       } else if (root.specialEvents.indexOf(name) !== -1) {
@@ -1189,9 +1208,9 @@ trap - EXIT HUP INT TERM
           // wants quieter (or heavier) chrome can say so without a fork.
           border.width: root.pillBorderWidth
           border.color: pill.urgent ? root.urgentColor
-            : pill.active ? Style.selectedBorderFor(Color.accent, Color.accent, root.urgentColor)
-            : pill.hovered ? Style.hoverBorderFor(root.fgColor, Color.accent, root.urgentColor)
-            : Style.normalBorderFor(root.fgColor, Color.accent, root.urgentColor)
+            : pill.active ? Style.selectedBorderFor(Commons.Color.accent, Commons.Color.accent, root.urgentColor)
+            : pill.hovered ? Style.hoverBorderFor(root.fgColor, Commons.Color.accent, root.urgentColor)
+            : Style.normalBorderFor(root.fgColor, Commons.Color.accent, root.urgentColor)
           // Every pill carries a fill, from the theme's own control tokens:
           // the workspace you are on takes the accent, the rest sit on the
           // neutral idle fill so they read as pills instead of floating
@@ -1199,9 +1218,9 @@ trap - EXIT HUP INT TERM
           // The alphas are the theme's (`normal-fill-alpha` and friends), so a
           // theme that wants quieter pills can say so.
           color: pill.urgent ? root.urgentColor
-            : pill.active ? Util.alpha(Color.accent, Style.selectedFillAlpha * (root.monitorFocused ? 1 : 0.45))
-            : pill.hovered ? Style.hoverFillFor(root.fgColor, Color.accent, root.urgentColor)
-            : Style.normalFillFor(root.fgColor, Color.accent, root.urgentColor)
+            : pill.active ? Util.alpha(Commons.Color.accent, Style.selectedFillAlpha * (root.monitorFocused ? 1 : 0.45))
+            : pill.hovered ? Style.hoverFillFor(root.fgColor, Commons.Color.accent, root.urgentColor)
+            : Style.normalFillFor(root.fgColor, Commons.Color.accent, root.urgentColor)
           opacity: 1
 
           Layout.alignment: Qt.AlignVCenter
@@ -1256,15 +1275,15 @@ trap - EXIT HUP INT TERM
 
         radius: root.pillRadius
         border.width: root.pillBorderWidth
-        border.color: root.scratchpadOpen ? Style.selectedBorderFor(Color.accent, Color.accent, root.urgentColor)
-          : scratchpad.hovered ? Style.hoverBorderFor(root.fgColor, Color.accent, root.urgentColor)
-          : Style.normalBorderFor(root.fgColor, Color.accent, root.urgentColor)
+        border.color: root.scratchpadOpen ? Style.selectedBorderFor(Commons.Color.accent, Commons.Color.accent, root.urgentColor)
+          : scratchpad.hovered ? Style.hoverBorderFor(root.fgColor, Commons.Color.accent, root.urgentColor)
+          : Style.normalBorderFor(root.fgColor, Commons.Color.accent, root.urgentColor)
         // Same fill vocabulary as the workspace pills: accent while the stash
         // is open on this monitor, the neutral idle fill while it only holds
         // windows, one step up on hover.
-        color: scratchpad.hovered ? Style.hoverFillFor(root.fgColor, Color.accent, root.urgentColor)
-          : root.scratchpadOpen ? Util.alpha(Color.accent, Style.selectedFillAlpha * (root.monitorFocused ? 1 : 0.45))
-          : Style.normalFillFor(root.fgColor, Color.accent, root.urgentColor)
+        color: scratchpad.hovered ? Style.hoverFillFor(root.fgColor, Commons.Color.accent, root.urgentColor)
+          : root.scratchpadOpen ? Util.alpha(Commons.Color.accent, Style.selectedFillAlpha * (root.monitorFocused ? 1 : 0.45))
+          : Style.normalFillFor(root.fgColor, Commons.Color.accent, root.urgentColor)
         opacity: 1
 
         Layout.alignment: Qt.AlignVCenter

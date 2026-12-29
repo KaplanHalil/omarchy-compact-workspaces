@@ -67,9 +67,10 @@ BarWidget {
 
   // --- compaction ----------------------------------------------------------
   // Hyprland never reuses the numeric id a destroyed workspace leaves behind,
-  // so a bar can end up reading 1 2 3 7. Moving the live workspaces back down
-  // with `change_id` closes those holes for real, windows included, which
-  // keeps the bar labels and the SUPER+number keybinds in agreement.
+  // so a bar can end up reading 1 2 3 7, or 2 3 4 once the first one closes.
+  // Moving the live workspaces back down with `change_id` closes those holes
+  // for real, windows included, which keeps the bar labels and the
+  // SUPER+number keybinds in agreement.
   //
   // This changes workspace ids. A workspace rule or an external script that
   // pins an app to a specific id will now point at a different workspace; set
@@ -133,6 +134,53 @@ BarWidget {
     return String(monitors[0].name) === root.screenName
   }
 
+  // --- Omarchy's per-monitor blocks ----------------------------------------
+  // Since 4.6 every monitor owns ten ids, and SUPER+number picks a slot in the
+  // focused monitor's ten. Hyprland's config keeps the assignment in a state
+  // file, which the stock widget reads too. Without the file the map is empty
+  // and everything falls back to plain global ids.
+  readonly property string monitorStateDir: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omarchy/monitors"
+  property var blocks: ({})
+  // Workspaces waiting for an unplugged monitor, which Omarchy tracks by id.
+  property var mergedIds: []
+  // -1 while this monitor has no block.
+  readonly property int block: {
+    var assigned = root.blocks[root.screenName]
+    return assigned === undefined ? -1 : assigned
+  }
+
+  // Both files as they are right now. A monitor going to sleep renumbers its
+  // workspaces, records them and destroys one in the same breath, so a plan
+  // must not run on what the watchers have yet to deliver.
+  function readMonitorState() {
+    blocksFile.reload()
+    blocksFile.waitForJob()
+    root.blocks = WorkspaceLogic.parseBlocks(blocksFile.text())
+    mergedFile.reload()
+    mergedFile.waitForJob()
+    root.mergedIds = WorkspaceLogic.parseMerged(mergedFile.text())
+  }
+
+  FileView {
+    id: blocksFile
+    path: root.monitorStateDir + "/workspaces"
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: root.blocks = WorkspaceLogic.parseBlocks(text())
+    onLoadFailed: root.blocks = ({})
+  }
+
+  FileView {
+    id: mergedFile
+    path: root.monitorStateDir + "/workspaces-merged"
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: root.mergedIds = WorkspaceLogic.parseMerged(text())
+    onLoadFailed: root.mergedIds = []
+  }
+
   // --- keeping Hyprland's view fresh ---------------------------------------
   // Quickshell does not refetch toplevels or workspaces on its own, so window
   // and workspace events have to poke it or occupancy goes stale. `revision`
@@ -141,7 +189,10 @@ BarWidget {
   property int revision: 0
 
   readonly property var windowEvents: ["openwindow", "closewindow", "movewindow", "movewindowv2", "windowtitle", "windowtitlev2", "activewindow", "activewindowv2", "urgent"]
-  readonly property var workspaceEvents: ["workspace", "workspacev2", "createworkspace", "createworkspacev2", "destroyworkspace", "destroyworkspacev2", "moveworkspace", "moveworkspacev2", "focusedmon", "configreloaded"]
+  readonly property var workspaceEvents: ["workspace", "workspacev2", "createworkspace", "createworkspacev2", "destroyworkspace", "destroyworkspacev2", "moveworkspace", "moveworkspacev2", "changeworkspaceid", "focusedmon", "configreloaded"]
+  // A renumbered or moved workspace changes what a monitor shows without a
+  // switch event, so the monitors have to be asked again as well.
+  readonly property var monitorEvents: ["changeworkspaceid", "moveworkspacev2"]
   // Toggling the scratchpad open or shut changes which monitor is showing it,
   // which only the monitors payload carries.
   readonly property var specialEvents: ["activespecial", "activespecialv2"]
@@ -162,6 +213,7 @@ BarWidget {
         root.revision++
       } else if (root.workspaceEvents.indexOf(name) !== -1) {
         Hyprland.refreshWorkspaces()
+        if (root.monitorEvents.indexOf(name) !== -1) Hyprland.refreshMonitors()
         if (name === "configreloaded" && root.rulesNeeded) root.refreshRules()
         root.revision++
       } else if (root.specialEvents.indexOf(name) !== -1) {
@@ -308,6 +360,20 @@ BarWidget {
     var active = root.activeId
     var maxId = root.maxWorkspaceId
     var values = Hyprland.workspaces.values
+
+    if (root.block >= 0) {
+      var rows = []
+      for (var r = 0; r < values.length; r++) {
+        rows.push({
+          id: values[r].id,
+          monitor: root.monitorNameOf(values[r]),
+          shown: root.hasWindows(values[r]) || values[r].id === active
+        })
+      }
+      var ownBlocks = root.perMonitor ? [root.block]
+        : Object.keys(root.blocks).map(function(name) { return root.blocks[name] })
+      return WorkspaceLogic.blockVisibleIds(rows, mine, ownBlocks, root.perMonitor, root.showEmpty, maxId)
+    }
 
     var mineIds = []
     var occupied = []
@@ -496,7 +562,8 @@ BarWidget {
         live.push({ id: Number(row.id), monitor: String(row.monitor || "") })
       }
 
-      root.compactPlan = WorkspaceLogic.planCompaction(live, "")
+      root.readMonitorState()
+      root.compactPlan = WorkspaceLogic.planCompaction(live, "", root.blocks, root.mergedIds)
       root.compactPlanIndex = 0
       if (root.compactPlan.length === 0) {
         root.finishCompaction(false)
@@ -996,8 +1063,12 @@ trap - EXIT HUP INT TERM
   }
 
   // Global ids are what Hyprland dispatches on; the label is the only thing
-  // local numbering touches.
+  // local numbering touches. In this monitor's block the label is the slot,
+  // the number SUPER+number takes; a guest keeps its global id.
   function displayWorkspaceId(id) {
+    if (root.block >= 0 && root.perMonitor) {
+      return WorkspaceLogic.blockOf(id) === root.block ? WorkspaceLogic.slotOf(id) : id
+    }
     return root.localWorkspaceNumbers ? ((id - 1) % root.workspacesPerMonitor) + 1 : id
   }
 
@@ -1010,7 +1081,12 @@ trap - EXIT HUP INT TERM
     // A synthesised empty number has nothing to activate, so it goes out as a
     // dispatch, which creates the workspace the same way a keybind would.
     if (!root.bar) return
-    root.bar.run("hyprctl dispatch " + Util.shellQuote('hl.dsp.focus({ workspace = "' + id + '" })'))
+    // In this monitor's block it goes through Omarchy, which creates it on this
+    // monitor rather than on the focused one.
+    var expression = root.block >= 0 && WorkspaceLogic.blockOf(id) === root.block
+      ? 'o.workspaces.focus(' + WorkspaceLogic.slotOf(id) + ', "' + root.screenName + '")'
+      : 'hl.dsp.focus({ workspace = "' + id + '" })'
+    root.bar.run("hyprctl dispatch " + Util.shellQuote(expression))
   }
 
   // --- layout --------------------------------------------------------------

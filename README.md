@@ -8,8 +8,9 @@ leaves behind**.
 
 Hyprland hands out numeric workspace ids and never reuses the id a destroyed
 workspace leaves behind. After a while a bar that follows the ids reads
-`1 2 3 7` even though only four workspaces exist. Compact Workspaces moves the
-live workspaces back down so the sequence stays `1 2 3 4` — windows included.
+`1 2 3 7` even though only four workspaces exist, or `2 3 4` once the first one
+closes. Compact Workspaces moves the live workspaces back down so the sequence
+always runs `1 2 3 4` — windows included.
 
 The rest is a theme-native pill: square-ish corners, a border in the system
 palette, the active workspace filled with the accent, and a real icon per open
@@ -54,6 +55,13 @@ If the widget is not placed automatically:
 omarchy plugin enable io.github.kaplanhalil.compact-workspaces --section left --index 1
 ```
 
+After an update, restart the shell so it loads the new version:
+
+```bash
+omarchy plugin update io.github.kaplanhalil.compact-workspaces
+omarchy restart shell
+```
+
 Remove it with:
 
 ```bash
@@ -79,17 +87,29 @@ Example:
 ```text
 before:  1 2 3 7 8 9
 after:   1 2 3 4 5 6
+
+before:  2 3 4        (workspace 1 closed)
+after:   1 2 3
 ```
+
+Since 4.6 Omarchy gives every monitor its own block of ten ids (`1-10`,
+`11-20`, ...) and `SUPER + number` picks a slot in the focused monitor's block.
+The widget reads the same assignment
+(`~/.local/state/omarchy/monitors/workspaces`), compacts each monitor to the
+start of its own block, and labels the pills with the slot number, so a second
+monitor counts from 1 as well.
 
 What is deliberately left alone:
 
 - `special:*` workspaces and workspaces with a managed/named id (negative ids).
-- Diagnostics on another monitor: gaps are closed inside each monitor's own
-  sequence, and a move is skipped when the target id already belongs to another
-  monitor. Sequential banks (`1-10` / `11-20`) compact independently;
-  interleaved banks (odds / evens) stay put because their targets are occupied.
-- The lowest id on a monitor is never renumbered, so a bank that starts at 11
-  stays at 11.
+- Ids that belong to another monitor. Gaps are closed inside each monitor's own
+  sequence, and nothing moves onto an id that is taken.
+- Workspaces of an unplugged monitor. Omarchy remembers them by id to send them
+  back when the monitor returns, so they keep their number and the rest is
+  packed around them.
+- On Omarchy before 4.6 with several monitors, the lowest id on each monitor.
+  There are no blocks there, so a bank that starts at 11 stays at 11 and
+  interleaved banks (odds / evens) stay put.
 
 The active workspace follows its own `change_id` move, so focus does not jump
 to a different window. Compaction also runs once after the shell starts, which
@@ -120,7 +140,7 @@ omarchy restart shell
 | `pillRadius` | `2` | Pill and icon-tile corner radius in px. `0` is fully square. |
 | `borderWidth` | `1` | Theme-coloured pill outline width in px. `0` removes it. |
 | `perMonitor` | `true` | Show only workspaces belonging to this bar's monitor. |
-| `showEmpty` | `false` | Keep every number from 1 to `maxWorkspaceId` on the bar. |
+| `showEmpty` | `false` | Keep every number from 1 to `maxWorkspaceId` on the bar, at most the monitor's ten on Omarchy 4.6+. |
 | `showIcons` | `true` | Draw an app icon per open window. |
 | `maxIcons` | `0` | Cap icons per workspace, collapsing the rest to `+N`. `0` means no cap. |
 | `iconSize` | 80% of the bar icon canvas | Logo size in px (minimum 6). |
@@ -129,8 +149,8 @@ omarchy restart shell
 | `remoteIcons` | `false` | Fetch missing brand logos over the network. |
 | `remoteIconSource` | dashboard-icons via jsDelivr | URL template for logo fetches; `{slug}` is replaced. |
 | `iconOverrides` | `{}` | Per-app icon overrides keyed by window class or `title:`. |
-| `maxWorkspaceId` | `10` | Highest workspace id to consider. |
-| `localWorkspaceNumbers` | `false` | Label each monitor's bank from 1. Display only. |
+| `maxWorkspaceId` | `10` | Highest workspace id to consider. On Omarchy 4.6+ it counts within each monitor's block. |
+| `localWorkspaceNumbers` | `false` | Label each monitor's bank from 1. Display only. Omarchy 4.6+ per-monitor bars always do. |
 | `workspacesPerMonitor` | `10` | Bank size when local numbering is on. |
 | `showScratchpad` | `true` | Show a pill while the scratchpad holds windows. |
 | `scratchpadName` | `special:scratchpad` | Which special workspace to track. |
